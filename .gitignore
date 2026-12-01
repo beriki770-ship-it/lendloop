@@ -42,6 +42,4 @@ next-env.d.ts
 
 # Clerk keyless dev keys
 .clerk/
-# n8n local data
-n8n/data/
 !.env.example

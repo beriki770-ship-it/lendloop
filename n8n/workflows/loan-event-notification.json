@@ -1,0 +1,253 @@
+{
+  "id": "LLloanEventNotif",
+  "name": "LendLoop: loan event notification",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-event",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Loan event webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "5d0c3a7e-6f4b-4d8e-9a51-3c2b1a0f0001"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verifies the HMAC Convex put on this request before anything else runs.\n// Convex sends compact JSON.stringify output, and JSON.stringify(JSON.parse(x))\n// reproduces it byte for byte, so the parsed body can be re-serialised.\nconst crypto = require('crypto');\nconst PATH = '/webhook/lendloop-loan-event';\nconst WINDOW_SECONDS = 300;\n\nconst { headers, body } = $input.first().json;\nconst ts = headers['x-lendloop-timestamp'] || '';\nconst sig = String(headers['x-lendloop-signature'] || '');\nconst now = Math.floor(Date.now() / 1000);\n\nlet valid = false;\nif (/^\\d+$/.test(ts) && Math.abs(now - Number(ts)) <= WINDOW_SECONDS) {\n  const expected = crypto.createHmac('sha256', $env.CONVEX_TO_N8N_SECRET)\n    .update(`${ts}.POST.${PATH}.${JSON.stringify(body)}`).digest('hex');\n  valid = sig.length === expected.length &&\n    crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));\n}\n// Convex reuses eventId across its retries. An id we already delivered\n// (a retry after a lost response, or a replay inside the window) is\n// acknowledged without sending a second email.\nconst seen = $getWorkflowStaticData('global').deliveredEvents || {};\nconst duplicate = valid && Boolean(seen[body.eventId]);\n// Only the verified event moves on; headers are dropped here.\nreturn [{ json: { valid, duplicate, event: valid ? body : null } }];\n"
+      },
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.valid }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.duplicate }}",
+              "value2": false
+            }
+          ]
+        }
+      },
+      "name": "New event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        660,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One short message per event. Uses only the fields Convex sent.\nconst e = $json.event;\nconst dates = `${e.startDate} to ${e.endDate}`;\nconst lines = {\n  requested: [`New request for your ${e.toolName}`, `${e.otherPartyName} would like to borrow your ${e.toolName} (${dates}). Open LendLoop to approve or decline.`],\n  approved: [`Approved: ${e.toolName}`, `${e.otherPartyName} approved your request for the ${e.toolName} (${dates}).`],\n  declined: [`Not this time: ${e.toolName}`, `Your request for the ${e.toolName} (${dates}) was declined.`],\n  returned: [`Returned: ${e.toolName}`, `${e.otherPartyName} marked the ${e.toolName} as returned. Thanks for borrowing.`],\n}[e.event];\nif (!lines) throw new Error(`Unknown event type: ${e.event}`);\nreturn [{ json: { to: e.recipient.email, name: e.recipient.name, subject: lines[0], text: `Hi ${e.recipient.name},\\n\\n${lines[1]}\\n\\nLendLoop` } }];\n"
+      },
+      "name": "Compose message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <no-reply@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "name": "Email the user",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        -200
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "LLmailpitSmtp001",
+          "name": "Mailpit SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Marks the event as delivered only after the email went out, so a failed\n// send is still retried by Convex. Entries older than a day are pruned\n// (Convex gives up retrying after ~30 seconds).\nconst store = $getWorkflowStaticData('global');\nconst seen = store.deliveredEvents || {};\nconst now = Date.now();\nfor (const [id, at] of Object.entries(seen)) if (now - at > 86400000) delete seen[id];\nseen[$('Verify signature').first().json.event.eventId] = now;\nstore.deliveredEvents = seen;\nreturn [{ json: { ok: true } }];\n"
+      },
+      "name": "Remember event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true } }}",
+        "options": {}
+      },
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Unauthorized",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        660,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Loan event webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "New event?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New event?": {
+      "main": [
+        [
+          {
+            "node": "Compose message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose message": {
+      "main": [
+        [
+          {
+            "node": "Email the user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email the user": {
+      "main": [
+        [
+          {
+            "node": "Remember event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember event": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "LLerrorHandler01"
+  },
+  "pinData": {}
+}

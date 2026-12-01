@@ -2,7 +2,7 @@ import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { verify } from "./lib/hmac";
-import { ISO_DATE, todayUtc } from "./lib/dates";
+import { isIsoDate, todayUtc } from "./lib/dates";
 
 // Endpoints called by n8n. Both require an HMAC signature made with
 // N8N_TO_CONVEX_SECRET (see lib/hmac.ts for the format).
@@ -60,7 +60,7 @@ http.route({
     if (
       typeof loanId !== "string" ||
       typeof reminderDate !== "string" ||
-      !ISO_DATE.test(reminderDate) ||
+      !isIsoDate(reminderDate) ||
       (status !== "sent" && status !== "failed")
     ) {
       return json({ error: "expected { loanId, reminderDate: YYYY-MM-DD, status: sent|failed }" }, 400);

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { Show, SignInButton } from "@clerk/nextjs";
 import { PublicToolList } from "@/components/public-tool-list";
@@ -7,16 +8,19 @@ export default function Home() {
     <main className="mx-auto w-full max-w-3xl px-6 py-16">
       <header className="flex items-center justify-between">
         <span className="font-display text-xl font-semibold">LendLoop</span>
-        <Show when="signed-out">
-          <SignInButton mode="modal">
-            <button className="btn-primary">Sign in to lend or borrow</button>
-          </SignInButton>
-        </Show>
-        <Show when="signed-in">
-          <Link href="/app" className="btn-primary">
-            Open the board
-          </Link>
-        </Show>
+        {/* Auth state is per request; the rest of the page can be prerendered. */}
+        <Suspense fallback={<span className="h-9 w-48" />}>
+          <Show when="signed-out">
+            <SignInButton mode="modal">
+              <button className="btn-primary">Sign in to lend or borrow</button>
+            </SignInButton>
+          </Show>
+          <Show when="signed-in">
+            <Link href="/app" className="btn-primary">
+              Open the board
+            </Link>
+          </Show>
+        </Suspense>
       </header>
 
       <section className="mt-20">

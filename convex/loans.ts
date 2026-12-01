@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { requireAdmin, requireUser } from "./lib/auth";
-import { ISO_DATE, todayUtc } from "./lib/dates";
+import { isIsoDate, todayUtc } from "./lib/dates";
 import { scheduleNotification } from "./lib/notifications";
 
 const MAX_LOAN_DAYS = 30;
@@ -18,7 +18,7 @@ export const request = mutation({
     const tool = await ctx.db.get(toolId);
     if (!tool) throw new ConvexError("Listing not found.");
     if (tool.ownerId === me._id) throw new ConvexError("You cannot borrow your own tool.");
-    if (!ISO_DATE.test(startDate) || !ISO_DATE.test(endDate)) throw new ConvexError("Dates must be YYYY-MM-DD.");
+    if (!isIsoDate(startDate) || !isIsoDate(endDate)) throw new ConvexError("Dates must be YYYY-MM-DD.");
     if (startDate < todayUtc()) throw new ConvexError("Start date cannot be in the past.");
     if (endDate < startDate) throw new ConvexError("End date must be on or after the start date.");
     const days = (Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 + 1;
@@ -83,7 +83,12 @@ export const markReturned = mutation({
     if (loan.ownerId !== me._id) throw new ConvexError("Only the owner of the tool can mark it returned.");
     if (loan.status !== "approved") throw new ConvexError("Only an active loan can be marked returned.");
     await ctx.db.patch(loanId, { status: "returned" });
-    if (await ctx.db.get(loan.toolId)) await ctx.db.patch(loan.toolId, { onLoan: false });
+    if (await ctx.db.get(loan.toolId)) {
+      // Another approved loan for the same tool keeps it "on loan".
+      const others = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", loan.toolId)).collect();
+      const stillOut = others.some((l) => l._id !== loanId && l.status === "approved");
+      await ctx.db.patch(loan.toolId, { onLoan: stillOut });
+    }
     await scheduleNotification(ctx, loanId, "returned");
   },
 });

@@ -55,6 +55,10 @@ export const sendLoanEvent = internalAction({
     }
     const payload = await ctx.runQuery(internal.notify.payloadFor, { loanId, event });
     if (!payload) return;
+    if (!payload.recipient.email) {
+      await ctx.runMutation(internal.notify.recordEvent, { loanId, kind: "notification_failed", detail: "recipient has no email" });
+      return;
+    }
 
     // Stable across retries so n8n can de-duplicate if a response got lost
     // after the email was already sent.

@@ -1,0 +1,85 @@
+{
+  "id": "LLerrorHandler01",
+  "name": "LendLoop: error handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns an n8n error event into a short alert. Payload data of the failed\n// run is not copied into the alert, only where and why it failed.\nconst ex = $json.execution || {};\nconst wf = $json.workflow || {};\nconst text = [\n  `Workflow: ${wf.name} (${wf.id})`,\n  `Execution: ${ex.id} (${ex.mode})`,\n  `Failed node: ${ex.lastNodeExecuted}`,\n  `Error: ${ex.error && ex.error.message}`,\n  ex.url ? `Open: ${ex.url}` : '',\n].filter(Boolean).join('\\n');\nconsole.log(`[lendloop-alert] ${text.replace(/\\n/g, ' | ')}`);\nreturn [{ json: { subject: `[LendLoop] n8n run failed: ${wf.name}`, text } }];\n"
+      },
+      "name": "Format alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <no-reply@lendloop.local>",
+        "toEmail": "={{ $env.OPS_ALERT_EMAIL }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "name": "Email ops",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "LLmailpitSmtp001",
+          "name": "Mailpit SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Format alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format alert": {
+      "main": [
+        [
+          {
+            "node": "Email ops",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {}
+}

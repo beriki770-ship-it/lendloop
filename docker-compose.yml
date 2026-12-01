@@ -1,0 +1,47 @@
+# Local automation stack: n8n plus Mailpit, a local SMTP catcher, so the
+# workflows send real emails that land in an inbox at http://localhost:8025
+# instead of reaching anyone.
+#
+#   cp n8n/.env.example n8n/.env   # fill in the two shared secrets
+#   docker compose up -d
+#   ./n8n/setup.sh                 # imports credential + workflows, activates them
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:3.4.1
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    env_file: n8n/.env
+    environment:
+      GENERIC_TIMEZONE: Europe/Vienna
+      TZ: Europe/Vienna
+      # The Code nodes read the HMAC secrets from the environment and use
+      # Node's crypto module. Note: this gives every Code node read access to
+      # the whole container environment, so only trusted people may edit
+      # workflows on this instance (see README, production notes).
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # Lets the container reach a Convex backend running on the host.
+      CONVEX_SITE_URL: ${CONVEX_SITE_URL:-http://host.docker.internal:3211}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      # Keep a record of every run, including successful ones, so the
+      # execution list doubles as an audit log.
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: all
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/lendloop:ro
+    depends_on:
+      - mailpit
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    ports:
+      - "8025:8025"
+
+volumes:
+  n8n_data:
